@@ -1,222 +1,135 @@
-import numpy
+
+from pathlib import Path
+import numpy as np
 import matplotlib.pyplot as plt
-import math
 from scipy.signal import argrelextrema
-from mpl_toolkits.mplot3d import Axes3D
 
-F1E = [1]
-FC = [1]
-FE = [1]
-steps = [0]
-SGP1 = 0
-SGP2 = 0
-fS1 = 0
-fS2 = 0
+variant = 2
+frequencies = [400, 420, 440, 460, 480, 520, 540, 560, 580, 600, 620, 640, 630, 610, 600,
+               590, 580, 570, 560, 550, 540, 530, 520, 510, 500]
+elements = [6, 7, 8, 9, 12, 11, 10, 9, 8, 7, 6, 5, 12, 11, 10, 9, 8, 7, 6, 6, 7, 7, 8, 8, 9]
 
-max_x_FC = []
-max_y_FC = []
-max_x_FE = []
-max_y_FE = []
-
-min_x_FC = []
-min_y_FC = []
-min_x_FE = []
-min_y_FE = []
-
-f = [400, 420, 440, 460, 480, 520, 540, 560, 580, 600, 620, 640, 630, 610, 600, 590, 580, 570, 560, 550, 540, 530, 520,
-     510, 500]
-n = [6, 7, 8, 9, 12, 11, 10, 9, 8, 7, 6, 5, 12, 11, 10, 9, 8, 7, 6, 6, 7, 7, 8, 8, 9]
-
-variant = 9
-print(f"Частота f = {f[variant - 1]:.0f} (МГц)")
-print(f"Число елементів антени = {n[variant - 1]:.0f}")
-
-lambd = 299792458 / (f[variant - 1] * 10 ** 6)
-print(f"λ = {lambd:.3f} (m)")
+f_mhz = frequencies[variant - 1]
+N = elements[variant - 1]
+c = 299792458
+lambd = c / (f_mhz * 10**6)
 d = 0.25 * lambd
-print(f"dcp = {d:.3f} (m)")
-k = (2 * numpy.pi) / lambd
-print(f"k = {k:.3f} (rad/m)")
+k = 2 * np.pi / lambd
 
-for teta in numpy.arange(0.01, numpy.pi / 2, 0.00001):
-    mn1 = abs((numpy.cos(numpy.pi / 2 * numpy.sin(teta)) / numpy.cos(teta)))
-    mn2 = abs(numpy.sin((n[variant - 1] * k * d * (1 - numpy.cos(teta)) / 2)) / (
-                n[variant - 1] * numpy.sin((k * d * (1 - numpy.cos(teta))) / 2)))
-    mn3 = mn1 * mn2
+theta = np.r_[0.0, np.arange(0.01, np.pi / 2, 0.00001), np.pi / 2]
+steps = np.degrees(theta)
+psi = k * d * (1 - np.cos(theta))
 
-    F1E += [mn1]
-    FC += [mn2]
-    FE += [mn3]
+F_H = np.abs(np.sinc(N * psi / (2 * np.pi)) / np.sinc(psi / (2 * np.pi)))
+F_1E = np.zeros_like(theta)
+interior = np.abs(np.cos(theta)) > 1e-12
+F_1E[interior] = np.abs(np.cos(np.pi / 2 * np.sin(theta[interior])) / np.cos(theta[interior]))
+F_1E[-1] = 0.0  # границя ДС вібратора при θ=90°
+F_E = F_1E * F_H
 
-    if 0.707 < mn2 < 0.708:
-        SGP1 = 2 * math.degrees(teta)
-        fS1 = mn2
+def half_power(F):
+    ids = np.flatnonzero((F > 0.707) & (F < 0.708))
+    if not len(ids):
+        raise ValueError("Не знайдено рівень 0,707")
+    return int(ids[-1])
 
-    if 0.707 < mn3 < 0.708:
-        SGP2 = 2 * math.degrees(teta)
-        fS2 = mn3
+i_h, i_e = half_power(F_H), half_power(F_E)
+hp_h, hp_e = steps[i_h], steps[i_e]
+width_h, width_e = 2 * hp_h, 2 * hp_e
+max_h = argrelextrema(F_H, np.greater)[0]
+max_e = argrelextrema(F_E, np.greater)[0]
+# Аналітичні нулі множника системи: cos θ = 1 - 4m/N.
+null_h = [float(np.degrees(np.arccos(1 - 4*m/N))) for m in range(1, N//4 + 1)]
+null_e = sorted(set(null_h + [90.0]))
 
-    steps += [math.degrees(teta)]
+def db(x):
+    return 20 * np.log10(x)
 
-for i in range(1, len(FC) - 1):
-    if FC[i] > FC[i - 1] and FC[i] > FC[i + 1]:
-        max_x_FC.append(steps[i])
-        max_y_FC.append(FC[i])
-    if FE[i] > FE[i - 1] and FE[i] > FE[i + 1]:
-        max_x_FE.append(steps[i])
-        max_y_FE.append(FE[i])
+print(f"Варіант {variant}: f = {f_mhz} МГц; N = {N}")
+print(f"λ = {lambd:.6f} м; dсер = {d:.6f} м; k = {k:.6f} рад/м")
+print(f"Ширина головної пелюстки H = {width_h:.2f}°")
+print(f"Ширина головної пелюстки E = {width_e:.2f}°")
+print("Нулі H:", ", ".join(f"{v:.2f}°" for v in null_h))
+print("Нулі E:", ", ".join(f"{v:.2f}°" for v in null_e))
+for plane, F, maxima in [("H", F_H, max_h), ("E", F_E, max_e)]:
+    for j in maxima:
+        print(f"Максимум бічної пелюстки {plane}: θ = {steps[j]:.2f}°, F = {F[j]:.6f}, L = {db(F[j]):.2f} дБ")
 
-for i in range(1, len(FC) - 1):
-    if FC[i] < FC[i - 1] and FC[i] < FC[i + 1]:
-        min_x_FC.append(steps[i])
-        min_y_FC.append(FC[i])
-    if FE[i] < FE[i - 1] and FE[i] < FE[i + 1]:
-        min_x_FE.append(steps[i])
-        min_y_FE.append(FC[i])
+plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11})
+blue = "#175ca6"
+red = "#bf3f35"
+gray = "#777777"
+out = Path(__file__).resolve().parent
+fig, ax = plt.subplots(figsize=(9.0, 5.5), layout="constrained")
+ax.plot(steps, F_1E, color=gray, ls="--", lw=1.25, label=r"$F_{1E}(\theta)$")
+ax.plot(steps, F_H, color=blue, lw=2.0, label=r"$|F_H(\theta)|$")
+ax.plot(steps, F_E, color=red, lw=2.0, label=r"$|F_E(\theta)|$")
+ax.axhline(.707, color="#555555", lw=1.0, ls=":", label="Рівень 0,707")
+for hp, index, F, col, txt, off in [
+    (hp_h, i_h, F_H, blue, "H", (10, 22)),
+    (hp_e, i_e, F_E, red, "E", (-80, -24)),
+]:
+    ax.vlines(hp, 0, F[index], color=col, lw=.9, ls=":")
+    ax.scatter(hp, F[index], color=col, s=36, zorder=6)
+    ax.annotate(f"{txt}: {hp:.2f}°", (hp, F[index]), xytext=off,
+                textcoords="offset points", color=col, fontsize=10,
+                bbox=dict(boxstyle="square,pad=.15", fc="white", ec="none", alpha=.88),
+                arrowprops=dict(arrowstyle="->", color=col, lw=.8))
+for plane, F, maxima, col, off in [("H", F_H, max_h, blue, (-55, 22)), ("E", F_E, max_e, red, (-95, 40))]:
+    for j in maxima:
+        x, y = steps[j], F[j]
+        ax.scatter(x, y, color=col, marker="D", s=35, zorder=6)
+        ax.vlines(x, 0, y, colors=col, linestyles=":", lw=.8)
+        ax.annotate(f"{plane}: {x:.2f}°, {y:.4f}", (x, y), xytext=off,
+                    textcoords="offset points", color=col, fontsize=9.5,
+                    bbox=dict(boxstyle="square,pad=.15", fc="white", ec="none", alpha=.88),
+                    arrowprops=dict(arrowstyle="->", color=col, lw=.8))
+for z in null_h:
+    ax.scatter(z, 0, marker="o", facecolors="white", edgecolors="black", zorder=7, s=40)
+    ax.annotate(f"Нуль H, E: {z:.2f}°", (z,0), xytext=(-105,25),
+                textcoords="offset points", fontsize=9.5,
+                bbox=dict(boxstyle="square,pad=.15", fc="white", ec="none", alpha=.88),
+                arrowprops=dict(arrowstyle="->", lw=.8))
+ax.scatter(90, 0, marker="o", facecolors="white", edgecolors=red, zorder=7, s=40)
+ax.annotate("Нуль E: 90°", (90,0), xytext=(-65,12), textcoords="offset points",
+            color=red, fontsize=9.5, arrowprops=dict(arrowstyle="->", color=red, lw=.8))
+ax.set(xlim=(0,91), ylim=(-.018,1.04), xlabel="Кут θ, градуси", ylabel="Нормована амплітуда",
+       title=f"Нормовані ДС директорної антени — варіант {variant}, f = {f_mhz} МГц, N = {N}")
+ax.set_xticks(np.arange(0,91,10))
+ax.set_yticks(np.arange(0,1.01,.1))
+ax.grid(True, ls=":", color="#9b9b9b", alpha=.7)
+ax.legend(loc="upper right", framealpha=.96, fontsize=10)
+fig.savefig(out / "DS_variant_2_linear.png", dpi=300)
 
-print("Ширина головної пелюстки в площині H = " + str(round(SGP1, 2)) + '\u00b0')
-print("Ширина головної пелюстки в площині E = " + str(round(SGP2, 2)) + '\u00b0')
-
-print("Табл. 1 - Значення нульових кутів")
-print("-----------------")
-print("| № |  θ  |FH(θ)|")
-m = 1
-for i in min_x_FC:
-    print(f"| {m} |{i:.2f}|  {0}  |")
-    m += 1
-print("-----------------")
-
-print("Табл. 2 - Значення максимальних кутів E")
-print("-----------------")
-print("| № |  θ  |FЕ(θ)|")
-m = 1
-for i in max_x_FE:
-    print(f"| {m} |{i:.2f}| {max_y_FE[m - 1]:.2f}|")
-    m += 1
-print("-----------------")
-
-print("Табл. 3 - Значення максимальних кутів H")
-print("-----------------")
-print("| № |  θ  |FH(θ)|")
-m = 1
-for i in max_x_FC:
-    print(f"| {m} |{i:.2f}| {max_y_FC[m - 1]:.2f}|")
-    m += 1
-print("-----------------")
-
-len_value = [len(max_x_FC), len(max_x_FE), len(min_x_FC), len(min_x_FE)]
-print("Табл. 1 - Аналіз ДС Директорної антени в площині Н та Е")
-print("-----------------------------------------")
-print("| № |θminH|θminE|θmaxH|FH(θ)|θmaxE|FE(θ)|")
-for i in range(0, max(len_value)):
-    v1 = f" {i + 1:.0f}"
-    if len(v1) < len(str(max(len_value))) + 2:
-        v1 += " "
-    v2 = f"{min_x_FC[i]:.2f}" if i < len_value[3] else '  -  '
-    if len(v2) < 5:
-        v2 += "0"
-    v3 = f"{min_x_FE[i]:.2f}" if i < len_value[2] else '  -  '
-    if len(v3) < 5:
-        v3 += "0"
-    v4 = f"{max_x_FC[i]:.2f}" if i < len_value[0] else '  -  '
-    if len(v4) < 5:
-        v4 += "0"
-    h4 = f"{max_y_FC[i]:.3f}" if i < len_value[0] else '  -  '
-    if len(h4) < 5:
-        h4 += "0"
-    v5 = f"{max_x_FE[i]:.2f}" if i < len_value[1] else '  -  '
-    if len(v5) < 5:
-        v5 += "0"
-    h5 = f"{max_y_FE[i]:.3f}" if i < len_value[1] else '  -  '
-    if len(h5) < 5:
-        h5 += "0"
-    print(f"|{v1}|{v2}|{v3}|{v4}|{h4}|{v5}|{h5}|")
-print("-----------------------------------------")
-# До сюди коментар, якщо не будете використовувати цей код для виводу таблиці.
-
-
-# Код нижче будує графік, який вам потрібен для звіту.
-fig, ax = plt.subplots(figsize=(20 / 2.54, 12 / 2.54))
-ax.plot(steps, F1E, linewidth=0.7, label="$ F_{1e}(θ) $")
-ax.plot(steps, FC, linewidth=0.7, label="$ F_{H}(θ) $")
-ax.plot(steps, FE, linewidth=0.7, label="$ F_{E}(θ) $")
-ax.plot(SGP1 / 2, fS1, 'ro', markersize=4, label="Рівень половинної потужності в площині H")
-ax.plot(SGP2 / 2, fS2, 'go', markersize=4, label="Рівень половинної потужності в площині E")
-
-plt.annotate(f'({fS1:.3f}, {SGP1 / 2:.2f}\u00b0)',
-             xy=(SGP1 / 2, fS1),
-             xytext=((SGP1 / 2) + 3, fS1 + 0.05),
-             arrowprops=dict(arrowstyle='->', color='black'), fontsize=6)
-
-plt.annotate(f'({fS2:.3f}, {SGP2 / 2:.2f}\u00b0)',
-             xy=(SGP2 / 2, fS2),
-             xytext=((SGP2 / 2) - 13, fS2 + 0.05),
-             arrowprops=dict(arrowstyle='->', color='black'), fontsize=6)
-
-ax.plot([0, SGP1 / 2], [fS2, fS2], 'r--', linewidth=0.5)
-ax.plot([SGP2 / 2, SGP2 / 2], [0, fS2], 'r--', linewidth=0.5)
-ax.plot([SGP1 / 2, SGP1 / 2], [0, fS1], 'r--', linewidth=0.5)
-
-ax.plot(max_x_FC, max_y_FC, "o", markersize=4, color="black", label="$ \\theta_{max} $ FH")
-ax.plot(max_x_FE, max_y_FE, "o", markersize=4, color="grey", label="$ \\theta_{max} $ FE")
-
-ax.plot(min_x_FC, min_y_FC, "o", markersize=4, color="blue", label="$ \\theta_{min} $ FH та FE")
-ax.plot(min_x_FE, min_y_FE, "o", markersize=4, color="blue", label="$ \\theta_{min} $ FE")
-
-ax.set_xlabel('θ' + '\u00b0', fontsize=10)
-ax.set_ylabel('|Fh(θ' + '\u00b0' + ')|, |Fe(θ' + '\u00b0' + ')|, |F1e(θ' + '\u00b0' + ')|', fontsize=10)
-plt.xticks(numpy.arange(0, 100, 2), fontsize=7)
-plt.yticks(numpy.arange(0, 1.2, 0.1), fontsize=7)
-plt.ylim(-0.01, 1.01)
-plt.xlim(0, 90.5)
-
-for i in range(len(max_x_FC)):
-    plt.vlines(x=max_x_FC[i], ymin=0, ymax=max_y_FC[i], colors='green', linestyles='dashed', linewidth=0.5)
-    plt.hlines(y=max_y_FC[i], xmin=0, xmax=max_x_FC[i], colors='green', linestyles='dashed', linewidth=0.5)
-    plt.annotate(f'({max_y_FC[i]:.2f}, {max_x_FC[i]:.2f}\u00b0)',
-                 xy=(max_x_FC[i], max_y_FC[i]),
-                 xytext=(max_x_FC[i] + 4, max_y_FC[i] + 0.1),
-                 arrowprops=dict(arrowstyle='->', color='black'), fontsize=6)
-
-for i in range(len(max_x_FE)):
-    plt.vlines(x=max_x_FE[i], ymin=0, ymax=max_y_FE[i], colors='green', linestyles='dashed', linewidth=0.5)
-    plt.hlines(y=max_y_FE[i], xmin=0, xmax=max_x_FE[i], colors='green', linestyles='dashed', linewidth=0.5)
-    plt.annotate(f'({max_y_FE[i]:.2f}, {max_x_FE[i]:.2f}\u00b0)',
-                 xy=(max_x_FE[i], max_y_FE[i]),
-                 xytext=(max_x_FE[i] + 1, max_y_FE[i] + 0.04),
-                 arrowprops=dict(arrowstyle='->', color='black'), fontsize=6)
-
-for i in range(len(min_x_FC)):
-    plt.annotate(f'({min_x_FC[i]:.2f}\u00b0)',
-                 xy=(min_x_FC[i], min_y_FC[i]),
-                 xytext=(min_x_FC[i] - 13, min_y_FC[i] + 0.04),
-                 arrowprops=dict(arrowstyle='->', color='black'), fontsize=6)
-
-plt.legend(loc="upper right", fontsize=7)
-plt.grid(which='both', linestyle='--', linewidth=0.2, color='gray')
-plt.show()
-fig.savefig("ДС у площині Н та Е, лабораторна 1.jpg", dpi=600)
-
-fig2 = plt.figure(figsize=(20 / 2.54, 12 / 2.54))
-ax = fig2.add_subplot(111, projection='polar')
-theta_rad = numpy.radians(steps)
-ax.plot(theta_rad, FC, linewidth=0.8, color="blue", label="$F_H(θ)$")
-ax.plot(theta_rad, FE, linewidth=0.8, color="red", label="$F_E(θ)$")
-theta_rad_mirror = -theta_rad
-ax.plot(theta_rad_mirror, FC, linewidth=0.8, color="blue", alpha=0.8)
-ax.plot(theta_rad_mirror, FE, linewidth=0.8, color="red", alpha=0.8)
-max_x_FC_rad = numpy.radians(max_x_FC)
-max_x_FE_rad = numpy.radians(max_x_FE)
-ax.scatter(max_x_FC_rad, max_y_FC, color="black", s=18, label="Макс. FH")
-ax.scatter(max_x_FE_rad, max_y_FE, color="grey", s=18, label="Макс. FE")
+fig2, ax = plt.subplots(figsize=(9.0,5.1), subplot_kw={"projection":"polar"})
+fig2.subplots_adjust(left=.04,right=.96,top=.94,bottom=.16)
 ax.set_theta_zero_location("N")
 ax.set_theta_direction(-1)
-ax.set_thetagrids(range(0, 181, 10))
-ax.set_title("Радіальна діаграма спрямованості FH та FE", fontsize=12)
-ax.set_rlabel_position(90)
-ax.grid(True, linestyle='--', linewidth=0.3)
-for label in ax.get_xticklabels():
-    label.set_fontsize(7)
-ax.legend(loc="lower left", fontsize=8)
-fig2.savefig("ДС радіальна у площині Н та Е, лабораторна 1.jpg", dpi=600)
+ax.set_thetamin(-90); ax.set_thetamax(90)
+ax.set_thetagrids(np.arange(-90,91,15))
+ax.set_ylim(0,1.04)
+ax.set_rticks([.2,.4,.6,.8,1.0])
+ax.set_rlabel_position(12)
+for F, col, label in [(F_H,blue,r"$|F_H(\theta)|$"),(F_E,red,r"$|F_E(\theta)|$")]:
+    ax.plot(theta, F, color=col, lw=2, label=label)
+    ax.plot(-theta, F, color=col, lw=2)
+arc = np.linspace(-np.pi/2,np.pi/2,721)
+ax.plot(arc,np.full_like(arc,.707),color="#555555",ls=":",lw=1.1,label="Рівень 0,707")
+for idx, F, col in [(i_h,F_H,blue),(i_e,F_E,red)]:
+    ax.scatter([theta[idx],-theta[idx]], [F[idx],F[idx]],color=col,s=30,zorder=6)
+for maxima, F, col in [(max_h,F_H,blue),(max_e,F_E,red)]:
+    for j in maxima:
+        ax.scatter([theta[j],-theta[j]],[F[j],F[j]],color=col,marker="D",s=28,zorder=6)
+for j,z in enumerate(null_h):
+    rad=np.radians(z)
+    ax.plot([rad,rad],[0,1],color=gray,ls="--",lw=.9,label=f"Нулі H, E: ±{z:.2f}°" if j==0 else None)
+    ax.plot([-rad,-rad],[0,1],color=gray,ls="--",lw=.9)
+for sign in [-1,1]:
+    ax.plot([sign*np.pi/2,sign*np.pi/2],[0,0.48],color=red,ls=":",lw=1.3,
+            label="Нулі E: ±90°" if sign==1 else None)
+ax.grid(True, linestyle=":", alpha=.7)
+fig2.suptitle(f"Полярні ДС — варіант {variant}, f = {f_mhz} МГц, N = {N}\nШирина головної пелюстки H: {width_h:.2f}°; E: {width_e:.2f}°",y=.98,fontsize=12)
+handles, labels = ax.get_legend_handles_labels()
+fig2.legend(handles,labels,loc="lower center",bbox_to_anchor=(.5,.025),ncol=3,fontsize=9.5,frameon=False)
+fig2.savefig(out / "DS_variant_2_polar.png",dpi=300)
 plt.show()
